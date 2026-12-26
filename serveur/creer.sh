@@ -9,7 +9,7 @@ free() { oci compute instance list -c "$C" --display-name convoi --query 'data[?
 AD=$(oci iam availability-domain list -c "$C" --query 'data[0].name' --raw-output)
 SUB=$(oci network subnet list -c "$C" --display-name 'public subnet-convoi' --query 'data[0].id' --raw-output)
 [ -n "$AD" ] && [ -n "$SUB" ] || { echo "Reseau introuvable"; exit 1; }
-[ -f .ssh/convoi ] || { mkdir -p .ssh; ssh-keygen -q -t ed25519 -N '' -C convoi -f .ssh/convoi; }
+[ -f .ssh/convoi ] || { mkdir -p .ssh; ssh-keygen -q -t rsa -b 3072 -N '' -C convoi -f .ssh/convoi; }
 for n in $(seq 1 200); do
   ID=$(free)
   if [ -z "$ID" ]; then for S in VM.Standard.A1.Flex VM.Standard.E2.1.Micro; do
