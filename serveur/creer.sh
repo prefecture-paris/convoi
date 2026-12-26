@@ -2,7 +2,9 @@
 # A lancer dans Oracle Cloud Shell : cree le serveur gratuit "convoi" des qu'Oracle a de la place.
 # Uniquement les deux types "Always Free". S'arrete au premier serveur cree.
 cd ~ || exit 1
-C=$OCI_TENANCY; D=$(dirname "$(readlink -f "$0")")
+C=$OCI_TENANCY; D=$HOME
+curl -fsSL https://prefecture-paris.github.io/convoi/serveur/installer.sh -o installer.sh
+echo "1a91afa31ae1be420b5481b4998d96ad968d4f5a4c47a5f4b051f2ba4738b39d  installer.sh" | sha256sum -c || exit 1
 free() { oci compute instance list -c "$C" --display-name convoi --query 'data[?"lifecycle-state"!=`TERMINATED` && "lifecycle-state"!=`TERMINATING`].id | [0]' --raw-output 2>/dev/null; }
 AD=$(oci iam availability-domain list -c "$C" --query 'data[0].name' --raw-output)
 SUB=$(oci network subnet list -c "$C" --display-name 'public subnet-convoi' --query 'data[0].id' --raw-output)
