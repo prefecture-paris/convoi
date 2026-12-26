@@ -1,6 +1,6 @@
 # Convoi
 
-App Android de convoi en voiture : bulle par-dessus Waze, écarts, talkie et GPS partagé. Version de test, projet personnel.
+App Android de convoi en voiture : bulle par-dessus Waze ou un autre GPS, écarts, talkie et GPS partagé. Version de test, projet personnel.
 
 Installer : https://prefecture-paris.github.io/convoi/
 
