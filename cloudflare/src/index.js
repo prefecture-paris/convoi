@@ -1,5 +1,5 @@
 // Serveur Convoi : relie les voitures (MQTT 3.1.1 minimal sur WebSocket) et transmet les rapports de bug a Discord.
-// Les messages arrivent deja chiffres par les telephones : rien n'est lisible ni enregistre ici.
+// Les messages du convoi arrivent deja chiffres par les telephones : rien n'est lisible ni enregistre ici.
 // L'adresse du salon Discord n'est PAS ici : elle est dans le secret WEBHOOK.
 import { DurableObject } from 'cloudflare:workers';
 
@@ -22,10 +22,52 @@ function packets(u) {
 }
 const str = (b, p) => p + 2 > b.length || p + 2 + (b[p] << 8 | b[p + 1]) > b.length ? null : utf.decode(b.subarray(p + 2, p + 2 + (b[p] << 8 | b[p + 1])));
 
+const CARS = ['🚗', '🚙', '🚐', '🏎️', '🏍️', '🚚', '🚜', '🚌', '🐢', '🦊', '🦄', '👽'], NEAR = 30, LIFE = 120000;
+const km = (a, b) => { const r = Math.PI / 180, x = Math.sin((b.la - a.la) * r / 2), y = Math.sin((b.lo - a.lo) * r / 2); return 12742 * Math.asin(Math.min(1, Math.sqrt(x * x + Math.cos(a.la * r) * Math.cos(b.la * r) * y * y))); };
+
 export class Salon extends DurableObject {
   rate = new Map();
+  /** Conducteurs visibles par choix : en memoire seulement, 2 minutes au plus, position deja arrondie a 1 km par le telephone. */
+  seen = new Map();
+  asks = new Map();
+
+  around(b, ip) {
+    const now = Date.now();
+    for (const [k, v] of this.seen) if (now - v.at > LIFE) this.seen.delete(k);
+    for (const [k, v] of this.asks) if (now - v.t > 60000) this.asks.delete(k);
+    const q = this.asks.get(ip) || { t: now, n: 0 };
+    this.asks.set(ip, q);
+    if (++q.n > 60) return 429;
+    if (!b || typeof b.id !== 'string' || !/^[0-9a-f]{32}$/.test(b.id)) return 400;
+    if (b.off) { this.seen.delete(b.id); return {}; }
+    if (!(Math.abs(b.la) <= 90 && Math.abs(b.lo) <= 180)) return 400;
+    let me = this.seen.get(b.id);
+    if (!me) {
+      if (this.seen.size >= 20000) return 503;
+      this.seen.set(b.id, me = { a: crypto.randomUUID().slice(0, 13), hi: [], sent: new Set() }); // l'identifiant recu n'est jamais montre aux autres
+    }
+    me.la = Math.round(b.la * 1000) / 1000; me.lo = Math.round(b.lo * 1000) / 1000; me.at = now;
+    me.e = CARS.includes(b.e) ? b.e : '🚗';
+    me.g = typeof b.g === 'string' ? b.g.slice(0, 16) : '';
+    const l = [];
+    for (const o of this.seen.values()) {
+      if (o === me || me.g && o.g === me.g) continue; // pas moi, ni mon convoi
+      const d = km(me, o);
+      if (d > NEAR) continue;
+      l.push([d, { i: o.a, la: o.la, lo: o.lo, e: o.e }]);
+      if (b.hi === o.a && !me.sent.has(o.a) && me.sent.size < 10 && o.hi.length < 5) { me.sent.add(o.a); o.hi.push(me.e); }
+    }
+    const hi = me.hi; me.hi = [];
+    return { l: l.sort((x, y) => x[0] - y[0]).slice(0, 60).map(x => x[1]), hi };
+  }
 
   async fetch(req) {
+    if (new URL(req.url).pathname === '/autour') {
+      let b = null;
+      try { b = JSON.parse((await req.text()).slice(0, 500)); } catch (e) { }
+      const r = this.around(b, req.headers.get('CF-Connecting-IP') || '?');
+      return typeof r === 'number' ? new Response(null, { status: r }) : Response.json(r);
+    }
     if (new URL(req.url).pathname === '/bug') return new Response(null, { status: await this.allowed(req.headers.get('CF-Connecting-IP') || '?') ? 204 : 429 });
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
@@ -106,6 +148,7 @@ export default {
     // Un seul salon pour tout le monde : reste dans la duree offerte par jour, quel que soit le nombre de convois.
     const salon = env.SALON.get(env.SALON.idFromName('tous'));
     if (path === '/bug') return bug(req, env, salon);
+    if (path === '/autour') return req.method === 'POST' ? salon.fetch(req) : new Response('POST attendu', { status: 405 });
     if (path === '/mqtt') return (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket' ? salon.fetch(req) : new Response('WebSocket attendu', { status: 426 });
     return path === '/' ? new Response('Serveur Convoi') : new Response('Introuvable', { status: 404 });
   }
