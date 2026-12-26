@@ -39,7 +39,7 @@ if(!fr){document.documentElement.lang='en';document.title='Trip tracking'}
 $('back').textContent=T.back;
 const say=(h,p)=>{$('c').children[0].textContent=h;$('c').children[1].textContent=p};
 const [key,own]=location.hash.slice(1).split(','),good=/^[A-HJ-NP-Z2-9]{26}$/.test(key)&&(!own||/^[A-Za-z0-9.-]+:443$/.test(own));
-const URLS=window.URLS||(own?[`wss://${own}/mqtt`]:['wss://mqtt.eclipseprojects.io/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt']);
+let URLS=window.URLS||(own?[`wss://${own}/mqtt`]:['wss://mqtt.eclipseprojects.io/mqtt','wss://broker.hivemq.com:8884/mqtt','wss://test.mosquitto.org:8081/mqtt']);
 const enc=new TextEncoder,dec=new TextDecoder,sha=s=>crypto.subtle.digest('SHA-256',enc.encode(s));
 let last=null,end=null,seen=0,born=Date.now(),map,me,flag,free=false,socks=[];
 /* MQTT 3.1.1, reception seule */
@@ -63,6 +63,7 @@ async function start(){
  const topic='convoi/'+[...new Uint8Array(await sha('canal:'+key)).slice(0,16)].map(x=>x.toString(16).padStart(2,'0')).join('');
  const k=await crypto.subtle.importKey('raw',await sha('cle:'+key),'AES-GCM',false,['decrypt']);
  const open=async d=>{try{const o=JSON.parse(dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:d.slice(0,12)},k,d.slice(12))));if(!last||o.t>last.t)news(o)}catch(e){}};
+ if(!own&&!window.URLS)try{const c=await (await fetch('config.json',{cache:'no-store'})).json();URLS=[...new Set([...(c.brokers||[]).filter(b=>/^[a-z0-9.-]+:443$/.test(b)).map(b=>`wss://${b}/mqtt`),...URLS])]}catch(e){}
  URLS.forEach(u=>link(u,topic,open));setInterval(paint,5000);
 }
 function news(o){
