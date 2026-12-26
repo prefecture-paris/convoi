@@ -11,14 +11,15 @@ SUB=$(oci network subnet list -c "$C" --display-name 'public subnet-convoi' --qu
 [ -n "$AD" ] && [ -n "$SUB" ] || { echo "Reseau introuvable"; exit 1; }
 [ -f .ssh/convoi ] || { mkdir -p .ssh; ssh-keygen -q -t rsa -b 3072 -N '' -C convoi -f .ssh/convoi; }
 for n in $(seq 1 200); do
-  ID=$(free)
+  if ! ID=$(free); then echo "$(date +%H:%M) connexion a Oracle interrompue, nouvel essai"; sleep 60; continue; fi # sans liste sure, on ne cree rien
   if [ -z "$ID" ]; then for S in VM.Standard.A1.Flex VM.Standard.E2.1.Micro; do
-    IMG=$(oci compute image list -c "$C" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 --shape $S --sort-by TIMECREATED --query 'data[0].id' --raw-output)
+    IMG=$(oci compute image list -c "$C" --operating-system 'Canonical Ubuntu' --operating-system-version 24.04 --shape $S --sort-by TIMECREATED --query 'data[0].id' --raw-output 2>/dev/null)
+    [[ $IMG == ocid1.image.* ]] || { sleep 20; continue; }
     X=(); [ $S = VM.Standard.A1.Flex ] && X=(--shape-config '{"ocpus":1,"memoryInGBs":6}')
     R=$(oci compute instance launch -c "$C" --availability-domain "$AD" --subnet-id "$SUB" --image-id "$IMG" --shape $S "${X[@]}" --display-name convoi --assign-public-ip true \
       --ssh-authorized-keys-file .ssh/convoi.pub --user-data-file "$D/installer.sh" --query data.id --raw-output 2>&1)
     if [[ $R == ocid1.instance.* ]]; then ID=$R; echo "Serveur cree : $S"; break; fi
-    if grep -qiE 'capacity|TooManyRequests|timed out|InternalError' <<<"$R"; then echo "$(date +%H:%M) essai $n, $S : pas de place"; else echo "$R" | tail -25; exit 1; fi
+    if grep -qiE 'capacity|TooManyRequests|timed out|InternalError|NotAuthenticated|Failed retrieving' <<<"$R"; then echo "$(date +%H:%M) essai $n, $S : pas de place"; else echo "$R" | tail -25; exit 1; fi
     sleep 5
   done; fi
   if [ -n "$ID" ]; then
