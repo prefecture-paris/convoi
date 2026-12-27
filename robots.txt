@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /suivi
+Disallow: /fdroid/
+Sitemap: https://app-convoi.pages.dev/sitemap.xml

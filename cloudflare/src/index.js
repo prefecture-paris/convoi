@@ -150,12 +150,13 @@ async function bug(req, env, salon) {
     body: JSON.stringify({
       username: 'Bugs Convoi',
       allowed_mentions: { parse: [] }, // personne ne peut notifier @everyone par ce biais
-      embeds: [{ title: 'Nouveau rapport', color: 0xff7a45, description: (say || '(sans message)') + '\n```\n' + info + '\n```', timestamp: new Date().toISOString() }]
+      embeds: [{ title: info.startsWith('Convoi site') ? 'Message du site' : 'Nouveau rapport', color: 0xff7a45, description: (say || '(sans message)') + '\n```\n' + info + '\n```', timestamp: new Date().toISOString() }]
     })
   });
   return r.ok ? new Response('ok') : new Response('Discord a refuse', { status: 502 });
 }
 
+const SITES = ['https://app-convoi.pages.dev', 'https://prefecture-paris.github.io'];
 let globe = null, globeAt = 0;
 
 export default {
@@ -163,7 +164,13 @@ export default {
     const path = new URL(req.url).pathname;
     // Un seul salon pour tout le monde : reste dans la duree offerte par jour, quel que soit le nombre de convois.
     const salon = env.SALON.get(env.SALON.idFromName('tous'));
-    if (path === '/bug') return bug(req, env, salon);
+    if (path === '/bug') {
+      const r = await bug(req, env, salon), from = req.headers.get('Origin');
+      if (!SITES.includes(from)) return r;
+      const h = new Headers(r.headers); // le formulaire du site doit savoir si le message est parti
+      h.set('Access-Control-Allow-Origin', from); h.set('Vary', 'Origin');
+      return new Response(r.body, { status: r.status, headers: h });
+    }
     if (path === '/autour') return req.method === 'POST' ? salon.fetch(req) : new Response('POST attendu', { status: 405 });
     if (path === '/monde') { // garde 30 s : la page publique ne charge pas le salon
       if (!globe || Date.now() - globeAt > 30000) { globe = await (await salon.fetch('https://salon/monde')).text(); globeAt = Date.now(); }
