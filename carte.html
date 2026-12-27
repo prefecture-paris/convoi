@@ -32,11 +32,12 @@ const T=fr?{load:'Chargement…',n:n=>n+' conducteurs visibles',few:'Quelques co
 :{load:'Loading…',n:n=>n+' visible drivers',few:'A few visible drivers',none:'Nobody visible right now',ko:'Map unavailable',i:'Only drivers who chose to be visible appear, grouped by 25 km areas.',get:'Get Convoy',s:'1 to 4'};
 if(!fr){document.documentElement.lang='en';document.title='Drivers map'}
 const [h,p,a]=$('c').children;h.textContent=T.load;p.textContent=T.i;a.textContent=T.get;
-const map=new maplibregl.Map({container:'map',style:convoiStyle(false),center:[4,46.5],zoom:4,minZoom:1,maxZoom:9,dragRotate:false,attributionControl:{compact:true}});
-map.touchZoomRotate.disableRotation();map.on('styleimagemissing',e=>convoiImage(map,e.id));
+let map=null;try{map=new maplibregl.Map({container:'map',style:convoiStyle(false),center:[4,46.5],zoom:4,minZoom:1,maxZoom:9,dragRotate:false,attributionControl:{compact:true}});
+map.touchZoomRotate.disableRotation();map.on('styleimagemissing',e=>convoiImage(map,e.id))}catch(e){map=null} // sans WebGL : le nombre reste affiche
 let marks=[],url=window.WORLD,data=[];
 /* Zones proches a l'ecran : une seule bulle. 0 = moins de 5, on ne connait pas le nombre exact. */
 function draw(){
+ if(!map)return;
  marks.forEach(m=>m.remove());const g=[];
  for(const [la,lo,n] of data){const q=map.project([lo,la]),b=g.find(b=>Math.hypot(b.x-q.x,b.y-q.y)<66);if(b){b.n+=n||1;b.min=b.min||!n}else g.push({x:q.x,y:q.y,la,lo,n:n||1,min:!n,one:!n});if(b)b.one=false}
  marks=g.map(b=>{const e=document.createElement('div');e.className='z';e.textContent=b.one?T.s:b.min?b.n+'+':b.n;return new maplibregl.Marker({element:e}).setLngLat([b.lo,b.la]).addTo(map)});
@@ -46,10 +47,10 @@ async function load(){
   if(!url)url=(await (await fetch('config.json',{cache:'no-store'})).json()).around.replace(/autour$/,'monde');
   const r=await fetch(url);if(!r.ok)throw 0;const d=await r.json();
   const first=!data.length;data=d.z.filter(z=>z.length===3&&z.every(Number.isFinite));h.textContent=d.n?T.n(d.n):d.any?T.few:T.none;draw();
-  if(first&&data.length){const b=new maplibregl.LngLatBounds();data.forEach(z=>b.extend([z[1],z[0]]));map.fitBounds(b,{padding:{top:80,left:60,right:60,bottom:240},maxZoom:7,duration:0})}
+  if(map&&first&&data.length){const b=new maplibregl.LngLatBounds();data.forEach(z=>b.extend([z[1],z[0]]));map.fitBounds(b,{padding:{top:80,left:60,right:60,bottom:240},maxZoom:7,duration:0})}
  }catch(e){h.textContent=T.ko}
 }
-map.on('zoomend',draw);load();setInterval(()=>{if(!document.hidden)load()},60000);
+if(map)map.on('zoomend',draw);load();setInterval(()=>{if(!document.hidden)load()},60000);
 </script>
 </body>
 </html>
