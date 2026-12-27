@@ -61,7 +61,21 @@ export class Salon extends DurableObject {
     return { l: l.sort((x, y) => x[0] - y[0]).slice(0, 60).map(x => x[1]), hi };
   }
 
+  /** Carte du monde : effectifs par zone d'environ 25 km. En dessous de 5, le nombre exact n'est pas donne (0). */
+  world() {
+    const now = Date.now(), z = new Map(), few = n => n < 5 ? 0 : n;
+    let all = 0;
+    for (const o of this.seen.values()) {
+      if (now - o.at > LIFE) continue;
+      const la = (Math.floor(o.la * 4) + .5) / 4, w = .25 / Math.max(.05, Math.cos(la * Math.PI / 180)), lo = Math.max(-180, Math.min(180, (Math.floor(o.lo / w) + .5) * w));
+      const k = la.toFixed(3) + ',' + lo.toFixed(3);
+      z.set(k, (z.get(k) || 0) + 1); all++;
+    }
+    return { any: all > 0, n: few(all), z: [...z].map(([k, n]) => [...k.split(',').map(Number), few(n)]) };
+  }
+
   async fetch(req) {
+    if (new URL(req.url).pathname === '/monde') return Response.json(this.world());
     if (new URL(req.url).pathname === '/autour') {
       let b = null;
       try { b = JSON.parse((await req.text()).slice(0, 500)); } catch (e) { }
@@ -142,6 +156,8 @@ async function bug(req, env, salon) {
   return r.ok ? new Response('ok') : new Response('Discord a refuse', { status: 502 });
 }
 
+let globe = null, globeAt = 0;
+
 export default {
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
@@ -149,6 +165,10 @@ export default {
     const salon = env.SALON.get(env.SALON.idFromName('tous'));
     if (path === '/bug') return bug(req, env, salon);
     if (path === '/autour') return req.method === 'POST' ? salon.fetch(req) : new Response('POST attendu', { status: 405 });
+    if (path === '/monde') { // garde 30 s : la page publique ne charge pas le salon
+      if (!globe || Date.now() - globeAt > 30000) { globe = await (await salon.fetch('https://salon/monde')).text(); globeAt = Date.now(); }
+      return new Response(globe, { headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=30' } });
+    }
     if (path === '/mqtt') return (req.headers.get('Upgrade') || '').toLowerCase() === 'websocket' ? salon.fetch(req) : new Response('WebSocket attendu', { status: 426 });
     return path === '/' ? new Response('Serveur Convoi') : new Response('Introuvable', { status: 404 });
   }
