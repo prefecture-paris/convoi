@@ -25,19 +25,78 @@ const str = (b, p) => p + 2 > b.length || p + 2 + (b[p] << 8 | b[p + 1]) > b.len
 const CARS = ['🚗', '🚙', '🚐', '🏎️', '🏍️', '🚚', '🚜', '🚌', '🐢', '🦊', '🦄', '👽'], NEAR = 30, LIFE = 120000;
 const km = (a, b) => { const r = Math.PI / 180, x = Math.sin((b.la - a.la) * r / 2), y = Math.sin((b.lo - a.lo) * r / 2); return 12742 * Math.asin(Math.min(1, Math.sqrt(x * x + Math.cos(a.la * r) * Math.cos(b.la * r) * y * y))); };
 
+/** Aide apres un choc : rayon large, le telephone affine lui-meme a 15 km ; oubli apres 30 min sans nouvelles, 2 h au plus. */
+const AID_KM = 45, AID_LIFE = 1800000, AID_MAX = 7200000, AID_OVER = 300000;
+const cell = (la, lo) => { const a = (Math.floor(la * 100) + .5) / 100, w = .01 / Math.max(.05, Math.cos(a * Math.PI / 180)); return [Math.round(a * 1000) / 1000, Math.round((Math.floor(lo / w) + .5) * w * 1000) / 1000]; };
+
 export class Salon extends DurableObject {
   rate = new Map();
   /** Conducteurs visibles par choix : en memoire seulement, 2 minutes au plus, position deja arrondie a 1 km par le telephone. */
   seen = new Map();
   asks = new Map();
 
-  around(b, ip) {
+  /** Appels a l'aide apres un choc : gardes sur le disque (le salon peut s'endormir), effaces apres 30 min sans nouvelles. */
+  calls = null;
+
+  async load() {
+    if (!this.calls) this.calls = new Map([...await this.ctx.storage.list({ prefix: 'aide:' })].map(([k, v]) => [k.slice(5), v]));
     const now = Date.now();
-    for (const [k, v] of this.seen) if (now - v.at > LIFE) this.seen.delete(k);
+    for (const [k, v] of this.calls) if (now - (v.ok || v.at) > (v.ok ? AID_OVER : AID_LIFE) || now - v.born > AID_MAX) { this.calls.delete(k); await this.ctx.storage.delete('aide:' + k); }
+  }
+  async alarm() { await this.load(); if (this.calls.size) await this.ctx.storage.setAlarm(Date.now() + AID_LIFE); }
+  save(id, v) { this.calls.set(id, v); return this.ctx.storage.put('aide:' + id, v); }
+
+  /** k : "sos" (je demande), "ear" (j'ecoute autour), "got" (affiche), "go" (j'y vais). La position exacte n'est donnee qu'a celui qui y va. */
+  async aid(b, ip) {
+    if (this.many(ip)) return 429;
+    if (typeof b.id !== 'string' || !/^[0-9a-f]{32}$/.test(b.id)) return 400;
+    await this.load();
+    const now = Date.now(), mine = this.calls.get(b.id);
+    if (b.k === 'sos' && b.off) { if (mine && !mine.ok) await this.save(b.id, { ...mine, ok: now, la: 0, lo: 0, cell: mine.cell }); return {}; }
+    if (!(Math.abs(b.la) <= 90 && Math.abs(b.lo) <= 180)) return 400;
+    if (b.k === 'sos') {
+      if (mine && mine.ok) return { off: 1 };
+      if (!mine) {
+        if ([...this.calls.values()].filter(v => v.ip === ip && now - v.born < 3600000).length >= 5) return 429;
+        if (this.calls.size >= 500) return 503;
+        if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(now + AID_LIFE);
+      }
+      const v = mine || { i: crypto.randomUUID().slice(0, 13), born: now, ip, told: [], go: [], g: typeof b.g === 'string' ? b.g.slice(0, 16) : '', e: CARS.includes(b.e) ? b.e : '🚗' };
+      v.la = Math.round(b.la * 1e5) / 1e5; v.lo = Math.round(b.lo * 1e5) / 1e5; v.cell = cell(v.la, v.lo); v.at = now;
+      await this.save(b.id, v);
+      return { told: v.told.length, go: v.go.length };
+    }
+    const near = v => km({ la: b.la, lo: b.lo }, { la: v.cell[0], lo: v.cell[1] }) <= AID_KM;
+    if (b.k === 'go' || b.k === 'got') { // got : l'appel est affiche chez moi
+      const f = [...this.calls].find(([, v]) => v.i === b.to && !v.ok && near(v));
+      if (!f) return 404;
+      const [id, v] = f;
+      const l = b.k === 'go' ? v.go : v.told;
+      if (!l.includes(b.id) && l.length < 200) { l.push(b.id); await this.save(id, v); }
+      if (b.k === 'got') return {};
+      return { la: v.la, lo: v.lo };
+    }
+    if (b.k !== 'ear') return 400;
+    const l = [];
+    for (const [id, v] of this.calls) {
+      if (id === b.id || !near(v) || b.g && v.g === b.g) continue; // pas moi, ni mon convoi, deja prevenu
+      l.push(v.ok ? { i: v.i, ok: 1 } : { i: v.i, la: v.cell[0], lo: v.cell[1], e: v.e, s: Math.round((now - v.born) / 1000) });
+    }
+    return { l: l.slice(0, 20) };
+  }
+
+  many(ip) {
+    const now = Date.now();
     for (const [k, v] of this.asks) if (now - v.t > 60000) this.asks.delete(k);
     const q = this.asks.get(ip) || { t: now, n: 0 };
     this.asks.set(ip, q);
-    if (++q.n > 60) return 429;
+    return ++q.n > 60;
+  }
+
+  around(b, ip) {
+    const now = Date.now();
+    for (const [k, v] of this.seen) if (now - v.at > LIFE) this.seen.delete(k);
+    if (this.many(ip)) return 429;
     if (!b || typeof b.id !== 'string' || !/^[0-9a-f]{32}$/.test(b.id)) return 400;
     if (b.off) { this.seen.delete(b.id); return {}; }
     if (!(Math.abs(b.la) <= 90 && Math.abs(b.lo) <= 180)) return 400;
@@ -79,7 +138,7 @@ export class Salon extends DurableObject {
     if (new URL(req.url).pathname === '/autour') {
       let b = null;
       try { b = JSON.parse((await req.text()).slice(0, 500)); } catch (e) { }
-      const r = this.around(b, req.headers.get('CF-Connecting-IP') || '?');
+      const r = await (b && b.k ? this.aid(b, req.headers.get('CF-Connecting-IP') || '?') : this.around(b, req.headers.get('CF-Connecting-IP') || '?'));
       return typeof r === 'number' ? new Response(null, { status: r }) : Response.json(r);
     }
     if (new URL(req.url).pathname === '/bug') return new Response(null, { status: await this.allowed(req.headers.get('CF-Connecting-IP') || '?') ? 204 : 429 });
